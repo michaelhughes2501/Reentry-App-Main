@@ -1,9 +1,9 @@
-// Smoke tests for the ReentryApp API (better-sqlite3 + Express).
+// Smoke tests for the ReentryApp API (Postgres + Express).
 // Uses Node's built-in test runner — no jest/supertest needed:
 //   npm test   ->   node --test
 //
-// DB_PATH=:memory: keeps the suite from touching the on-disk reentry.db.
-process.env.DB_PATH = ':memory:';
+// Without DATABASE_URL the app runs on an in-memory Postgres (PGlite), so the suite needs no database server.
+delete process.env.DATABASE_URL; // no DATABASE_URL: the app uses an in-memory Postgres (PGlite)
 process.env.JWT_SECRET = 'test-secret';
 
 import test from 'node:test';

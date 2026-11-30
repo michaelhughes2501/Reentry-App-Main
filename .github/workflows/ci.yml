@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # NODE_ENV=production makes npm set omit=dev, silently skipping
-      # devDependencies while still exiting 0. It also matters here because
-      # better-sqlite3 is a native dependency.
+      # devDependencies while still exiting 0. Tests run on an in-memory
+      # Postgres (PGlite), so no database service is needed.
       NODE_ENV: development
       CI: true
     steps:

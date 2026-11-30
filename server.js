@@ -1,5 +1,5 @@
 import express from 'express';
-import Database from 'better-sqlite3';
+import { createDb } from './db.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import cors from 'cors';
@@ -42,87 +42,26 @@ app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Init DB. DB_PATH lets tests use an in-memory database (':memory:').
-const dbPath = process.env.DB_PATH || path.join(__dirname, 'reentry.db');
-const db = new Database(dbPath);
-db.pragma('foreign_keys = ON');
-if (dbPath !== ':memory:') db.pragma('journal_mode = WAL');
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    location TEXT,
-    parole_status TEXT DEFAULT 'active',
-    release_date TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS resources (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    category TEXT NOT NULL,
-    description TEXT,
-    phone TEXT,
-    website TEXT,
-    address TEXT,
-    city TEXT
-  );
-  CREATE TABLE IF NOT EXISTS jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    company TEXT NOT NULL,
-    description TEXT,
-    location TEXT,
-    salary TEXT,
-    felon_friendly INTEGER DEFAULT 1,
-    posted_by INTEGER,
-    created_at TEXT DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS housing (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    address TEXT,
-    city TEXT,
-    rent INTEGER,
-    description TEXT,
-    felon_friendly INTEGER DEFAULT 1,
-    contact TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS community_posts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER,
-    content TEXT NOT NULL,
-    category TEXT DEFAULT 'general',
-    likes INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS roll_calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    check_in_date TEXT NOT NULL,
-    location TEXT,
-    notes TEXT,
-    status TEXT DEFAULT 'checked_in',
-    created_at TEXT DEFAULT (datetime('now')),
-    UNIQUE(user_id, check_in_date)
-  );
-`);
+// Init DB: Neon Postgres through DATABASE_URL; in-memory PGlite for tests and
+// quick local runs (see db.js). Tables come from migrations/001_init.sql.
+const db = await createDb();
+const one = async (text, params) => (await db.query(text, params)).rows[0];
+const all = async (text, params) => (await db.query(text, params)).rows;
 
 // Seed resources if empty
-const resCount = db.prepare('SELECT COUNT(*) as c FROM resources').get();
+const resCount = await one('SELECT COUNT(*)::int AS c FROM resources');
 if (resCount.c === 0) {
-  const insertRes = db.prepare('INSERT INTO resources (title, category, description, phone, website, city) VALUES (?, ?, ?, ?, ?, ?)');
-  [
+  const seed = [
     ['Reentry Council', 'Legal', 'Free legal aid for formerly incarcerated', '1-800-555-0101', 'reentrycouncil.org', 'Nationwide'],
     ['Second Chance Jobs', 'Employment', 'Job placement for felons', '1-800-555-0102', 'secondchancejobs.org', 'Nationwide'],
     ['Fresh Start Housing', 'Housing', 'Transitional housing assistance', '1-800-555-0103', 'freshstarthousing.org', 'Nationwide'],
     ['Recovery Center', 'Mental Health', 'Counseling and support groups', '1-800-555-0104', 'recoverycenters.org', 'Nationwide'],
     ['GED + Skills Training', 'Education', 'Free education programs', '1-800-555-0105', 'adultlearning.org', 'Nationwide'],
     ['Food Bank Network', 'Food', 'Emergency food assistance', '1-800-555-0106', 'foodbank.org', 'Nationwide'],
-  ].forEach(r => insertRes.run(...r));
+  ];
+  for (const r of seed) {
+    await db.query('INSERT INTO resources (title, category, description, phone, website, city) VALUES ($1, $2, $3, $4, $5, $6)', r);
+  }
 }
 
 // Auth middleware
@@ -158,17 +97,25 @@ app.post('/api/auth/register', async (req, res) => {
     const password = req.body.password;
     const name = sanitizeStr(req.body.name || req.body.displayName);
     const location = sanitizeStr(req.body.location);
-    const release_date = sanitizeStr(req.body.release_date, 10);
+    // release_date is a Postgres date: keep only a real YYYY-MM-DD value.
+    const rawRelease = sanitizeStr(req.body.release_date, 10);
+    const release_date = /^\d{4}-\d{2}-\d{2}$/.test(rawRelease) && !Number.isNaN(Date.parse(rawRelease)) ? rawRelease : null;
 
     if (!name || !email || !password) return res.status(400).json({ error: 'Registration failed: name, email, and password are all required.' });
     if (!validEmail(email)) return res.status(400).json({ error: 'Invalid email format.' });
     if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
 
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    const existing = await one('SELECT id FROM users WHERE email = $1', [email]);
     if (existing) return res.status(409).json({ error: 'Email already registered' });
     const hash = await bcrypt.hash(password, 12);
-    const result = db.prepare('INSERT INTO users (name, email, password_hash, location, release_date) VALUES (?, ?, ?, ?, ?)').run(name, email, hash, location || null, release_date || null);
-    const user = { id: result.lastInsertRowid, name, email, location };
+    let created;
+    try {
+      created = await one('INSERT INTO users (name, email, password_hash, location, release_date) VALUES ($1, $2, $3, $4, $5) RETURNING id', [name, email, hash, location || null, release_date || null]);
+    } catch (err) {
+      if (err.code === '23505') return res.status(409).json({ error: 'Email already registered' });
+      throw err;
+    }
+    const user = { id: created.id, name, email, location };
     const token = jwt.sign({ id: user.id, email }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user });
   } catch (e) {
@@ -183,7 +130,7 @@ app.post('/api/auth/login', async (req, res) => {
     const password = req.body.password;
     if (!email || !password) return res.status(400).json({ error: 'Login failed: Email and password are required.' });
 
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const user = await one('SELECT * FROM users WHERE email = $1', [email]);
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
@@ -196,30 +143,30 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 // --- RESOURCES ---
-app.get('/api/resources', (req, res) => {
+app.get('/api/resources', async (req, res) => {
   const { category } = req.query;
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const offset = (page - 1) * limit;
   let rows;
   if (category) {
-    rows = db.prepare('SELECT * FROM resources WHERE category = ? ORDER BY title LIMIT ? OFFSET ?').all(category, limit, offset);
+    rows = await all('SELECT * FROM resources WHERE category = $1 ORDER BY title LIMIT $2 OFFSET $3', [category, limit, offset]);
   } else {
-    rows = db.prepare('SELECT * FROM resources ORDER BY category, title LIMIT ? OFFSET ?').all(limit, offset);
+    rows = await all('SELECT * FROM resources ORDER BY category, title LIMIT $1 OFFSET $2', [limit, offset]);
   }
   res.json(rows);
 });
 
 // --- JOBS ---
-app.get('/api/jobs', (req, res) => {
+app.get('/api/jobs', async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const offset = (page - 1) * limit;
-  const rows = db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+  const rows = await all('SELECT * FROM jobs ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset]);
   res.json(rows);
 });
 
-app.post('/api/jobs', auth, (req, res) => {
+app.post('/api/jobs', auth, async (req, res) => {
   try {
     const title = sanitizeStr(req.body.title);
     const company = sanitizeStr(req.body.company);
@@ -228,8 +175,8 @@ app.post('/api/jobs', auth, (req, res) => {
     const salary = sanitizeStr(req.body.salary);
     const felon_friendly = req.body.felon_friendly;
     if (!title || !company) return res.status(400).json({ error: 'Title and company required' });
-    const result = db.prepare('INSERT INTO jobs (title, company, description, location, salary, felon_friendly, posted_by) VALUES (?, ?, ?, ?, ?, ?, ?)').run(title, company, description, location, salary, felon_friendly !== false ? 1 : 0, req.user.id);
-    res.json({ id: result.lastInsertRowid, title, company, description, location, salary, felon_friendly: felon_friendly !== false });
+    const created = await one('INSERT INTO jobs (title, company, description, location, salary, felon_friendly, posted_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', [title, company, description, location, salary, felon_friendly !== false, req.user.id]);
+    res.json({ id: created.id, title, company, description, location, salary, felon_friendly: felon_friendly !== false });
   } catch (e) {
     console.error('Create job error:', e.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -237,15 +184,15 @@ app.post('/api/jobs', auth, (req, res) => {
 });
 
 // --- HOUSING ---
-app.get('/api/housing', (req, res) => {
+app.get('/api/housing', async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const offset = (page - 1) * limit;
-  const rows = db.prepare('SELECT * FROM housing ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+  const rows = await all('SELECT * FROM housing ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset]);
   res.json(rows);
 });
 
-app.post('/api/housing', auth, (req, res) => {
+app.post('/api/housing', auth, async (req, res) => {
   try {
     const title = sanitizeStr(req.body.title);
     const address = sanitizeStr(req.body.address);
@@ -255,8 +202,8 @@ app.post('/api/housing', auth, (req, res) => {
     const contact = sanitizeStr(req.body.contact);
     const felon_friendly = req.body.felon_friendly;
     if (!title) return res.status(400).json({ error: 'Title required' });
-    const result = db.prepare('INSERT INTO housing (title, address, city, rent, description, contact, felon_friendly) VALUES (?, ?, ?, ?, ?, ?, ?)').run(title, address, city, rent, description, contact, felon_friendly !== false ? 1 : 0);
-    res.json({ id: result.lastInsertRowid, title, address, city, rent, description, contact });
+    const created = await one('INSERT INTO housing (title, address, city, rent, description, contact, felon_friendly) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', [title, address, city, rent, description, contact, felon_friendly !== false]);
+    res.json({ id: created.id, title, address, city, rent, description, contact });
   } catch (e) {
     console.error('Create housing error:', e.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -264,25 +211,25 @@ app.post('/api/housing', auth, (req, res) => {
 });
 
 // --- COMMUNITY ---
-app.get('/api/community', (req, res) => {
-  const rows = db.prepare(`
+app.get('/api/community', async (req, res) => {
+  const rows = await all(`
     SELECT cp.*, u.name as username, u.name as author_name, u.name as "displayName"
     FROM community_posts cp
     LEFT JOIN users u ON cp.user_id = u.id
     ORDER BY cp.created_at DESC
     LIMIT 50
-  `).all();
+  `);
   res.json(rows);
 });
 
-app.post('/api/community', auth, (req, res) => {
+app.post('/api/community', auth, async (req, res) => {
   try {
     const content = sanitizeStr(req.body.content, MAX_CONTENT);
     const category = sanitizeStr(req.body.category) || 'general';
     if (!content) return res.status(400).json({ error: 'Content required' });
-    const result = db.prepare('INSERT INTO community_posts (content, category, user_id) VALUES (?, ?, ?)').run(content, category, req.user.id);
-    const post = db.prepare('SELECT cp.*, u.name as username FROM community_posts cp LEFT JOIN users u ON cp.user_id = u.id WHERE cp.id = ?').get(result.lastInsertRowid);
-    res.json(post || { id: result.lastInsertRowid, content, category });
+    const created = await one('INSERT INTO community_posts (content, category, user_id) VALUES ($1, $2, $3) RETURNING id', [content, category, req.user.id]);
+    const post = await one('SELECT cp.*, u.name as username FROM community_posts cp LEFT JOIN users u ON cp.user_id = u.id WHERE cp.id = $1', [created.id]);
+    res.json(post || { id: created.id, content, category });
   } catch (e) {
     console.error('Create community post error:', e.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -290,19 +237,25 @@ app.post('/api/community', auth, (req, res) => {
 });
 
 // --- ROLL CALL ---
-app.get('/api/rollcall', auth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM roll_calls WHERE user_id = ? ORDER BY check_in_date DESC LIMIT 30').all(req.user.id);
+app.get('/api/rollcall', auth, async (req, res) => {
+  const rows = await all('SELECT * FROM roll_calls WHERE user_id = $1 ORDER BY check_in_date DESC LIMIT 30', [req.user.id]);
   res.json(rows);
 });
 
-app.post('/api/rollcall', auth, (req, res) => {
+app.post('/api/rollcall', auth, async (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0];
-    const existing = db.prepare('SELECT id FROM roll_calls WHERE user_id = ? AND check_in_date = ?').get(req.user.id, today);
+    const existing = await one('SELECT id FROM roll_calls WHERE user_id = $1 AND check_in_date = $2', [req.user.id, today]);
     if (existing) return res.status(409).json({ error: 'Already checked in today', date: today });
     const location = sanitizeStr(req.body.location);
     const notes = sanitizeStr(req.body.notes, MAX_CONTENT);
-    db.prepare('INSERT INTO roll_calls (user_id, check_in_date, location, notes) VALUES (?, ?, ?, ?)').run(req.user.id, today, location, notes);
+    try {
+      await db.query('INSERT INTO roll_calls (user_id, check_in_date, location, notes) VALUES ($1, $2, $3, $4)', [req.user.id, today, location, notes]);
+    } catch (err) {
+      // Two check-ins at the same moment: the unique (user_id, check_in_date) rule catches the second.
+      if (err.code === '23505') return res.status(409).json({ error: 'Already checked in today', date: today });
+      throw err;
+    }
     res.json({ success: true, date: today, message: 'Check-in recorded!' });
   } catch (e) {
     console.error('Roll call error:', e.message);
@@ -315,6 +268,13 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
+// Errors from async /api handlers answer as JSON instead of an HTML page.
+// eslint-disable-next-line no-unused-vars
+app.use('/api', (err, req, res, next) => {
+  console.error('API error:', err.message);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
 // SPA fallback — serve index.html for any non-API GET. Express 5 / path-to-regexp
 // v8 rejects the bare '*' string, so match with a RegExp catch-all.
 app.get(/.*/, (req, res) => {
@@ -322,6 +282,8 @@ app.get(/.*/, (req, res) => {
 });
 
 // Boot only when run directly (`node server.js`), not when imported by tests.
+export { db };
+
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   app.listen(PORT, () => {
