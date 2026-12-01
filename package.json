@@ -12,13 +12,16 @@
     "import:sqlite": "node scripts/import-sqlite.mjs"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.0",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "pg": "^8.16.3",
-    "@electric-sql/pglite": "^0.6.1"
+    "pg": "^8.16.3"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

@@ -7,9 +7,18 @@ services:
     ports:
       - "3000:3000"
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       PORT: 3000
-      JWT_SECRET: local-reentry-development-secret
-      # Neon pooled connection string, e.g. from a .env file next to this one.
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to your Neon connection string}
+      JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-deploying}
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes:
+      - reentry_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
+volumes:
+  reentry_data:
