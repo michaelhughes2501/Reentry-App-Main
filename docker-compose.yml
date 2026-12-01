@@ -5,20 +5,16 @@ services:
       dockerfile: Dockerfile
     container_name: reentry-app
     ports:
-      - "3000:3000"
+      - "3001:3001"
     environment:
       NODE_ENV: development
-      PORT: 3000
+      PORT: 3001
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-deploying}
       DATABASE_URL: ${DATABASE_URL:-}
-    volumes:
-      - reentry_data:/app/data
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
     restart: unless-stopped
-volumes:
-  reentry_data:

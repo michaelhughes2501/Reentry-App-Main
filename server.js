@@ -14,6 +14,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+app.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
 
 // Require JWT_SECRET in production to prevent use of an insecure default.
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
