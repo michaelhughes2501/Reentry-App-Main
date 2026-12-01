@@ -10,9 +10,6 @@ services:
       NODE_ENV: production
       PORT: 3000
       JWT_SECRET: local-reentry-development-secret
-      DB_PATH: /app/data/reentry.db
-    volumes:
-      - reentry_data:/app/data
+      # Neon pooled connection string, e.g. from a .env file next to this one.
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to your Neon connection string}
     restart: unless-stopped
-volumes:
-  reentry_data:
