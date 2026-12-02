@@ -209,7 +209,7 @@ function renderJobs() {
         <span class="badge badge-green">${esc(j.type||'Full-time')}</span>
       </div>
       <div class="card-desc" style="margin-top:0.5rem;">${esc(j.description||'')}</div>
-      <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(j.posted_at)}</div>
+      <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(j.created_at || j.posted_at)}</div>
     </div>`).join('');
 }
 
@@ -244,7 +244,7 @@ function filterHousing() { renderHousing(); }
 
 function renderHousing() {
   const search = (document.getElementById('housing-search')?.value || '').toLowerCase();
-  let list = search ? allHousing.filter(h => (h.title+h.location+h.description).toLowerCase().includes(search)) : allHousing;
+  let list = search ? allHousing.filter(h => (h.title+(h.city||h.location||'')+h.description).toLowerCase().includes(search)) : allHousing;
   if (!list.length) {
     document.getElementById('housing-list').innerHTML = '<div class="empty-state"><div class="icon">&#127968;</div><p>No housing listed. Add yours!</p></div>';
     return;
@@ -255,7 +255,7 @@ function renderHousing() {
         <div>
           <div class="card-title">${esc(h.title)}</div>
           <div class="card-meta">
-            &#128205; ${esc(h.location||'')}
+            &#128205; ${esc(h.city||h.location||'')}
             ${h.rent?' &bull; &#128176; '+esc(h.rent):''}
             ${h.bedrooms?' &bull; &#127968; '+esc(h.bedrooms)+' bed':''}
           </div>
@@ -263,7 +263,7 @@ function renderHousing() {
         <span class="badge badge-purple">Available</span>
       </div>
       <div class="card-desc" style="margin-top:0.5rem;">${esc(h.description||'')}</div>
-      <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(h.posted_at)}</div>
+      <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(h.created_at || h.posted_at)}</div>
     </div>`).join('');
 }
 
@@ -272,7 +272,7 @@ async function submitHousing() {
   const location = document.getElementById('h-location').value.trim();
   if (!title || !location) return showToast('Title and location required', 'error');
   const body = {
-    title, location,
+    title, city: location,
     rent: document.getElementById('h-rent').value.trim(),
     bedrooms: document.getElementById('h-bedrooms').value,
     description: document.getElementById('h-desc').value.trim(),
