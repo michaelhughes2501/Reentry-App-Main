@@ -5,7 +5,7 @@ Zero new dependencies — keys and request logs are stored in a JSON file, so it
 adds no database engine or native modules to this project.
 
 **Wiring:** Mounted in server.js via the portable Express module (gateway/gateway.js). Exposes resources and jobs as public data providers.
-**Dev base URL:** `http://localhost:3001`
+**Dev base URL:** `http://localhost:3000`
 **Key store:** `gateway.json in the project root`
 
 ## Admin console
@@ -13,7 +13,7 @@ adds no database engine or native modules to this project.
 Start the app (`npm run dev`) and open:
 
 ```
-http://localhost:3001/gateway
+http://localhost:3000/gateway
 ```
 
 On first start the server console prints a line like:
@@ -59,12 +59,12 @@ key's per-minute limit returns `429`.
 
 ```bash
 # 1) create a key (admin token from the server console)
-curl -X POST http://localhost:3001/gateway/admin/keys \
+curl -X POST http://localhost:3000/gateway/admin/keys \
   -H "X-Gateway-Admin: <token>" -H "Content-Type: application/json" \
   -d '{"name":"My integration","scopes":["stats:read"],"rate_limit":60}'
 
 # 2) call the API with the returned key
-curl http://localhost:3001/gateway/v1/ping -H "X-API-Key: <key>"
+curl http://localhost:3000/gateway/v1/ping -H "X-API-Key: <key>"
 ```
 
 > Keys are stored only as SHA-256 hashes; the full key is shown once at creation.
