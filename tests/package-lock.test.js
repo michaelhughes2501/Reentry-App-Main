@@ -21,31 +21,41 @@ test('package-lock.json is valid, parseable JSON', () => {
   assert.doesNotThrow(() => loadLockfile());
 });
 
-test('body-parser is bumped to 2.3.0 to resolve GHSA-v422-hmwv-36x6', () => {
+// Compare dotted versions numerically: atLeast('2.4.0', '2.3.0') === true.
+function atLeast(version, minimum) {
+  const a = version.split('.').map(Number);
+  const b = minimum.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
+
+// Assert the security floor, not an exact pin, so routine patch updates
+// (e.g. body-parser 2.4.x) keep passing while a downgrade still fails.
+test('body-parser is at least 2.3.0 to resolve GHSA-v422-hmwv-36x6', () => {
   const lock = loadLockfile();
   const bodyParser = lock.packages['node_modules/body-parser'];
   assert.ok(bodyParser, 'expected node_modules/body-parser entry in the lockfile');
-  assert.equal(bodyParser.version, '2.3.0');
-  assert.equal(bodyParser.resolved, 'https://registry.npmjs.org/body-parser/-/body-parser-2.3.0.tgz');
+  assert.ok(atLeast(bodyParser.version, '2.3.0'), `body-parser ${bodyParser.version} is below the patched 2.3.0`);
+  assert.match(bodyParser.resolved, /^https:\/\/registry\.npmjs\.org\/body-parser\/-\/body-parser-/);
 });
 
-test('body-parser declares its updated transitive dependency ranges', () => {
+test('body-parser transitive dependencies are at or above their patched ranges', () => {
   const lock = loadLockfile();
-  const bodyParser = lock.packages['node_modules/body-parser'];
-  assert.equal(bodyParser.dependencies['content-type'], '^2.0.0');
-  assert.equal(bodyParser.dependencies['http-errors'], '^2.0.1');
-  assert.equal(bodyParser.dependencies['iconv-lite'], '^0.7.2');
-  assert.equal(bodyParser.dependencies['qs'], '^6.15.2');
-  assert.equal(bodyParser.dependencies['raw-body'], '^3.0.2');
-  assert.equal(bodyParser.dependencies['type-is'], '^2.1.0');
+  const floors = { 'http-errors': '2.0.1', 'iconv-lite': '0.7.2', qs: '6.15.2', 'raw-body': '3.0.2', 'type-is': '2.1.0' };
+  for (const [name, floor] of Object.entries(floors)) {
+    const entry = lock.packages[`node_modules/body-parser/node_modules/${name}`] || lock.packages[`node_modules/${name}`];
+    assert.ok(entry, `expected ${name} in the lockfile`);
+    assert.ok(atLeast(entry.version, floor), `${name} ${entry.version} is below ${floor}`);
+  }
 });
 
-test('body-parser gets its own nested content-type@2.0.0 (diverges from any other content-type in the tree)', () => {
+test('body-parser resolves a content-type 2.x (nested or hoisted)', () => {
   const lock = loadLockfile();
-  const nestedContentType = lock.packages['node_modules/body-parser/node_modules/content-type'];
-  assert.ok(nestedContentType, 'expected a nested content-type dependency scoped under body-parser');
-  assert.equal(nestedContentType.version, '2.0.0');
-  assert.equal(nestedContentType.resolved, 'https://registry.npmjs.org/content-type/-/content-type-2.0.0.tgz');
+  const ct = lock.packages['node_modules/body-parser/node_modules/content-type'] || lock.packages['node_modules/content-type'];
+  assert.ok(ct, 'expected a content-type entry reachable from body-parser');
+  assert.ok(atLeast(ct.version, '2.0.0'), `content-type ${ct.version} is below 2.0.0`);
 });
 
 test('lockfile root project metadata matches package.json', () => {
