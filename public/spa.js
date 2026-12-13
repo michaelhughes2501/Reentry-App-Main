@@ -1,4 +1,5 @@
 // ==================== STATE ====================
+// Same-origin by default. The Android app loads the hosted site, so this stays ''.
 const API = '';
 let token = localStorage.getItem('ra_token');
 let currentUser = JSON.parse(localStorage.getItem('ra_user') || 'null');
@@ -7,27 +8,6 @@ let allJobs = [];
 let allHousing = [];
 let resourceFilter = 'all';
 let apiOnline = true;
-
-// ==================== DEMO DATA ====================
-const demoResources = [
-  { id:1, title:'Legal Aid Society', category:'Legal', description:'Free legal assistance for reentry issues including expungement, record sealing, and housing discrimination.', phone:'1-800-555-0101', website:'https://example.com', city:'Nationwide' },
-  { id:2, title:'Second Chance Food Pantry', category:'Food', description:'No-questions-asked food assistance for returning citizens and families in need.', phone:'1-800-555-0102', website:'', city:'Multiple Locations' },
-  { id:3, title:'Reentry Housing Coalition', category:'Housing', description:'Transitional housing placement and permanent supportive housing for people with felony convictions.', phone:'1-800-555-0103', website:'https://example.com', city:'Nationwide' },
-  { id:4, title:'Workforce Development Center', category:'Employment', description:'Free job training, resume help, and placement services for formerly incarcerated people.', phone:'1-800-555-0104', website:'https://example.com', city:'Multiple Locations' },
-  { id:5, title:'Peer Support Network', category:'Mental Health', description:'One-on-one peer counseling and group support facilitated by people with lived experience.', phone:'1-800-555-0105', website:'', city:'Nationwide' },
-  { id:6, title:'GED & Vocational Training', category:'Education', description:'Free GED prep, vocational certifications, and college enrollment assistance for returning citizens.', phone:'1-800-555-0106', website:'https://example.com', city:'Multiple Locations' },
-];
-
-const demoJobs = [
-  { id:1, title:'Warehouse Associate', company:'Fresh Start Logistics', location:'Chicago, IL', salary:'$18-20/hr', type:'Full-time', description:'Picking, packing, and shipping in a supportive environment. Background-friendly employer.', posted_at: new Date().toISOString() },
-  { id:2, title:'CDL Truck Driver', company:'Road to Recovery Transport', location:'Remote/Travel', salary:'$55,000-70,000/yr', type:'Full-time', description:'Long haul trucking. We help cover CDL costs. Felony-friendly. Medical included.', posted_at: new Date().toISOString() },
-  { id:3, title:'Construction Laborer', company:'Build Again Construction', location:'Atlanta, GA', salary:'$16-22/hr', type:'Full-time', description:'General construction labor. On-the-job training. No background check for most positions.', posted_at: new Date().toISOString() },
-];
-
-const demoHousing = [
-  { id:1, title:'Transitional House — Men', location:'Detroit, MI', rent:'$400/mo', bedrooms:'Shared', description:'Safe, sober transitional housing for men recently released. No background check required. Includes meals.', posted_at: new Date().toISOString() },
-  { id:2, title:'2BR Apartment - Criminal Record OK', location:'Houston, TX', rent:'$850/mo', bedrooms:'2', description:'Landlord works with returning citizens. Background check reviewed holistically. Security deposit assistance available.', posted_at: new Date().toISOString() },
-];
 
 // ==================== API HELPERS ====================
 async function apiFetch(path, options = {}) {
@@ -74,9 +54,13 @@ async function doRegister() {
   const name = document.getElementById('reg-name').value.trim();
   const email = document.getElementById('reg-email').value.trim();
   const password = document.getElementById('reg-password').value;
+  const ageConfirmed = !!document.getElementById('reg-age').checked;
+  const acceptedTerms = !!document.getElementById('reg-terms').checked;
   if (!name || !email || !password) return showToast('Name, email, and password required', 'error');
-  if (password.length < 6) return showToast('Password must be 6+ characters', 'error');
-  const r = await apiFetch('/api/auth/register', { method:'POST', body: JSON.stringify({name, email, password}) });
+  if (password.length < 8) return showToast('Password must be 8+ characters', 'error');
+  if (!ageConfirmed) return showToast('You must be 18 or older to join', 'error');
+  if (!acceptedTerms) return showToast('Please accept the Terms and Privacy Policy', 'error');
+  const r = await apiFetch('/api/auth/register', { method:'POST', body: JSON.stringify({name, email, password, age_confirmed: true, accepted_terms: true}) });
   if (r && r.ok) {
     token = r.data.token;
     currentUser = r.data.user;
@@ -139,11 +123,8 @@ function showTab(name) {
 // ==================== RESOURCES ====================
 async function loadResources() {
   const r = await apiFetch('/api/resources');
-  if (r && r.ok) {
-    allResources = r.data;
-  } else {
-    allResources = demoResources;
-  }
+  if (!r || !r.ok) return showLoadError('resources-list', 'resources');
+  allResources = r.data;
   renderResources();
 }
 
@@ -182,7 +163,8 @@ function renderResources() {
 // ==================== JOBS ====================
 async function loadJobs() {
   const r = await apiFetch('/api/jobs');
-  allJobs = (r && r.ok) ? r.data : demoJobs;
+  if (!r || !r.ok) return showLoadError('jobs-list', 'jobs');
+  allJobs = r.data;
   renderJobs();
 }
 
@@ -210,6 +192,7 @@ function renderJobs() {
       </div>
       <div class="card-desc" style="margin-top:0.5rem;">${esc(j.description||'')}</div>
       <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(j.created_at || j.posted_at)}</div>
+      ${itemActions('job', j.id, j.posted_by)}
     </div>`).join('');
 }
 
@@ -236,7 +219,8 @@ async function submitJob() {
 // ==================== HOUSING ====================
 async function loadHousing() {
   const r = await apiFetch('/api/housing');
-  allHousing = (r && r.ok) ? r.data : demoHousing;
+  if (!r || !r.ok) return showLoadError('housing-list', 'housing');
+  allHousing = r.data;
   renderHousing();
 }
 
@@ -264,6 +248,7 @@ function renderHousing() {
       </div>
       <div class="card-desc" style="margin-top:0.5rem;">${esc(h.description||'')}</div>
       <div style="margin-top:0.75rem;font-size:0.78rem;color:var(--muted);">${timeAgo(h.created_at || h.posted_at)}</div>
+      ${itemActions('housing', h.id, h.posted_by)}
     </div>`).join('');
 }
 
@@ -289,7 +274,8 @@ async function submitHousing() {
 // ==================== COMMUNITY ====================
 async function loadCommunity() {
   const r = await apiFetch('/api/community');
-  const posts = (r && r.ok) ? r.data : [];
+  if (!r || !r.ok) return showLoadError('community-list', 'posts');
+  const posts = r.data;
   if (!posts.length) {
     document.getElementById('community-list').innerHTML = `
       <div class="empty-state">
@@ -309,6 +295,7 @@ async function loadCommunity() {
         </div>
       </div>
       <div class="post-content">${esc(p.content)}</div>
+      ${itemActions('post', p.id, p.user_id)}
     </div>`).join('');
 }
 
@@ -398,9 +385,109 @@ function calcStreak(records) {
   return streak;
 }
 
+// ==================== SAFETY: REPORT, BLOCK, DELETE ====================
+let reportTarget = null;
+
+// Report (and Block, for someone else's item) links under a post or listing.
+function itemActions(type, id, ownerId) {
+  if (!id) return '';
+  const mine = currentUser && ownerId && Number(ownerId) === Number(currentUser.id);
+  if (mine) return '';
+  let html = `<div class="item-actions"><button type="button" class="link-btn" data-action data-report-type="${esc(type)}" data-report-id="${esc(String(id))}">Report</button>`;
+  if (ownerId) html += `<button type="button" class="link-btn" data-action data-block-user="${esc(String(ownerId))}">Block member</button>`;
+  return html + '</div>';
+}
+
+function openReport(type, id) {
+  requireAuth(() => {
+    reportTarget = { type, id: Number(id) };
+    document.getElementById('report-reason').value = '';
+    document.getElementById('report-details').value = '';
+    openModal('report-modal');
+  });
+}
+
+async function submitReport() {
+  if (!reportTarget) return;
+  const reason = document.getElementById('report-reason').value;
+  if (!reason) return showToast('Choose a reason', 'error');
+  const r = await apiFetch('/api/reports', { method:'POST', body: JSON.stringify({
+    target_type: reportTarget.type, target_id: reportTarget.id, reason,
+    details: document.getElementById('report-details').value.trim(),
+  }) });
+  if (r && r.ok) {
+    closeModal('report-modal');
+    reportTarget = null;
+    showToast('Thanks. We will review your report.', 'success');
+  } else { showToast((r && r.data && r.data.error) || 'Could not send report', 'error'); }
+}
+
+async function blockUser(userId) {
+  requireAuth(async () => {
+    const r = await apiFetch('/api/blocks', { method:'POST', body: JSON.stringify({ user_id: Number(userId) }) });
+    if (r && r.ok) {
+      showToast('Member blocked. You won\'t see their posts or listings.', 'success');
+      loadCommunity(); loadJobs(); loadHousing();
+    } else { showToast((r && r.data && r.data.error) || 'Could not block member', 'error'); }
+  });
+}
+
+async function unblockUser(userId) {
+  const r = await apiFetch('/api/blocks/' + encodeURIComponent(userId), { method:'DELETE' });
+  if (r && r.ok) { showToast('Member unblocked', 'success'); loadBlocked(); }
+}
+
+async function loadBlocked() {
+  const box = document.getElementById('blocked-list');
+  if (!currentUser) { box.innerHTML = ''; return; }
+  const r = await apiFetch('/api/blocks');
+  const rows = (r && r.ok) ? r.data : [];
+  box.innerHTML = rows.length
+    ? rows.map(b => `<div class="blocked-row"><span>${esc(b.name)}</span><button type="button" class="link-btn" data-action data-unblock-user="${esc(String(b.id))}">Unblock</button></div>`).join('')
+    : '<p style="color:var(--muted);font-size:0.85rem;">You haven\'t blocked anyone.</p>';
+}
+
+async function deleteAccount() {
+  const password = document.getElementById('delete-password').value;
+  if (!password) return showToast('Enter your password', 'error');
+  const r = await apiFetch('/api/account', { method:'DELETE', body: JSON.stringify({ password }) });
+  if (r && r.ok) {
+    document.getElementById('delete-password').value = '';
+    closeModal('delete-modal');
+    logout();
+    showTab('home');
+    showToast('Your account and data were deleted.', 'success');
+  } else { showToast((r && r.data && r.data.error) || 'Could not delete account', 'error'); }
+}
+
+async function loadAdminReports() {
+  const card = document.getElementById('admin-reports-card');
+  if (!currentUser || !currentUser.is_admin) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  const r = await apiFetch('/api/admin/reports');
+  const rows = (r && r.ok) ? r.data : [];
+  document.getElementById('admin-reports').innerHTML = rows.length
+    ? rows.map(rep => `<div class="report-row"><span><strong>${esc(rep.reason)}</strong> · ${esc(rep.target_type)}: ${esc(rep.preview || '(already removed)')}${rep.details ? ' · ' + esc(rep.details) : ''}</span>
+        <span style="white-space:nowrap"><button type="button" class="link-btn" data-action data-resolve-report="${esc(String(rep.id))}" data-resolve-action="remove">Remove</button>
+        <button type="button" class="link-btn" data-action data-resolve-report="${esc(String(rep.id))}" data-resolve-action="dismiss">Dismiss</button></span></div>`).join('')
+    : '<p style="color:var(--muted);font-size:0.85rem;">No open reports.</p>';
+}
+
+async function resolveReport(id, action) {
+  const r = await apiFetch('/api/admin/reports/' + encodeURIComponent(id), { method:'POST', body: JSON.stringify({ action }) });
+  if (r && r.ok) { showToast(action === 'remove' ? 'Removed' : 'Dismissed', 'success'); loadAdminReports(); }
+  else { showToast('Could not update report', 'error'); }
+}
+
+function showLoadError(listId, what) {
+  document.getElementById(listId).innerHTML = `<div class="empty-state"><div class="icon">&#9888;</div><p>Couldn't load ${esc(what)}. Check your connection and try again.</p></div>`;
+}
+
 // ==================== PROFILE ====================
 function updateProfilePage() {
   if (!currentUser) return;
+  loadBlocked();
+  loadAdminReports();
   document.getElementById('profile-initial').textContent = currentUser.name.charAt(0).toUpperCase();
   document.getElementById('profile-name').textContent = currentUser.name;
   document.getElementById('profile-email').textContent = currentUser.email || '';
@@ -466,7 +553,7 @@ loadResources();
 // ==================== EVENT WIRING ====================
 // Handlers are bound here instead of inline on*="" attributes so the CSP can
 // keep helmet's defaults (script-src 'self', script-src-attr 'none').
-const ACTION_CALLS = { submitPost, submitJob, submitHousing, logout, doRegister, doLogin, doCheckIn };
+const ACTION_CALLS = { submitPost, submitJob, submitHousing, logout, doRegister, doLogin, doCheckIn, submitReport, deleteAccount };
 const INPUT_HANDLERS = { filterResources, filterJobs, filterHousing };
 
 function runAction(el) {
@@ -474,6 +561,10 @@ function runAction(el) {
   if (d.tab) return showTab(d.tab);
   if (d.close) return closeModal(d.close);
   if (d.resourceFilter) return setResourceFilter(d.resourceFilter, el);
+  if (d.reportType) return openReport(d.reportType, d.reportId);
+  if (d.blockUser) return blockUser(d.blockUser);
+  if (d.unblockUser) return unblockUser(d.unblockUser);
+  if (d.resolveReport) return resolveReport(d.resolveReport, d.resolveAction);
   if (d.open) {
     const go = () => { openModal(d.open); if (d.authMode) setAuthMode(d.authMode); };
     return 'requireAuth' in d ? requireAuth(go) : go();
