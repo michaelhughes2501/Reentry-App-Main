@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import cors from 'cors';
 import path from 'path';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { fileURLToPath, pathToFileURL } from 'url';
 
 // ESM has no __dirname — derive it from import.meta.url.
