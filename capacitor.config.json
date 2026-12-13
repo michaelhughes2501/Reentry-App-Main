@@ -1,0 +1,13 @@
+{
+  "appId": "com.feloniousapps.reentryapp",
+  "appName": "ReentryApp",
+  "webDir": "public",
+  "server": {
+    "url": "https://reentry-app-main.onrender.com",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
