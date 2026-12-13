@@ -5,6 +5,7 @@
 // Without DATABASE_URL the app runs on an in-memory Postgres (PGlite), so the suite needs no database server.
 delete process.env.DATABASE_URL; // no DATABASE_URL: the app uses an in-memory Postgres (PGlite)
 process.env.JWT_SECRET = 'test-secret';
+process.env.ADMIN_EMAILS = 'admin@example.com';
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,7 +38,7 @@ test('GET /api/resources returns the seeded resources', async () => {
 });
 
 test('register + login issues a JWT', async () => {
-  const creds = { name: 'Test User', email: 'test@example.com', password: 'pw-12345' };
+  const creds = { name: 'Test User', email: 'test@example.com', password: 'pw-12345', age_confirmed: true, accepted_terms: true };
 
   const reg = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
@@ -78,7 +79,7 @@ test('roll-call check-in works with a valid token, blocks duplicates', async () 
   const reg = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Roll Caller', email: 'roll@example.com', password: 'pw-12345' }),
+    body: JSON.stringify({ name: 'Roll Caller', email: 'roll@example.com', password: 'pw-12345', age_confirmed: true, accepted_terms: true }),
   });
   const { token } = await reg.json();
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
@@ -121,7 +122,7 @@ test('register rejects short passwords', async () => {
   const res = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Short', email: 'short@example.com', password: '1234' }),
+    body: JSON.stringify({ name: 'Short', email: 'short@example.com', password: '1234', age_confirmed: true, accepted_terms: true }),
   });
   assert.equal(res.status, 400);
   const body = await res.json();
@@ -132,7 +133,7 @@ test('register rejects invalid email format', async () => {
   const res = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Bad Email', email: 'not-an-email', password: 'validpass123' }),
+    body: JSON.stringify({ name: 'Bad Email', email: 'not-an-email', password: 'validpass123', age_confirmed: true, accepted_terms: true }),
   });
   assert.equal(res.status, 400);
   const body = await res.json();

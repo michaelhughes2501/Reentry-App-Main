@@ -1,4 +1,4 @@
-// Applies migrations/001_init.sql to the database in DATABASE_URL_UNPOOLED
+// Applies every migrations/NNN_*.sql file to the database in DATABASE_URL_UNPOOLED
 // (or DATABASE_URL). Every statement uses IF NOT EXISTS, so re-running is safe.
 //   DATABASE_URL_UNPOOLED=postgres://... npm run migrate
 import pg from 'pg';

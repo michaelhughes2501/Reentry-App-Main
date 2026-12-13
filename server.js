@@ -41,7 +41,8 @@ app.use('/api/', limiter);
 
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+// extensions: /privacy serves public/privacy.html (and /terms, /child-safety, /delete-account).
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 // Init DB: Neon Postgres through DATABASE_URL; in-memory PGlite for tests and
 // quick local runs (see db.js). Tables come from migrations/001_init.sql.
@@ -52,13 +53,15 @@ const all = async (text, params) => (await db.query(text, params)).rows;
 // Seed resources if empty
 const resCount = await one('SELECT COUNT(*)::int AS c FROM resources');
 if (resCount.c === 0) {
+  // Real national services only: these numbers and sites are published by the services themselves.
   const seed = [
-    ['Reentry Council', 'Legal', 'Free legal aid for formerly incarcerated', '1-800-555-0101', 'reentrycouncil.org', 'Nationwide'],
-    ['Second Chance Jobs', 'Employment', 'Job placement for felons', '1-800-555-0102', 'secondchancejobs.org', 'Nationwide'],
-    ['Fresh Start Housing', 'Housing', 'Transitional housing assistance', '1-800-555-0103', 'freshstarthousing.org', 'Nationwide'],
-    ['Recovery Center', 'Mental Health', 'Counseling and support groups', '1-800-555-0104', 'recoverycenters.org', 'Nationwide'],
-    ['GED + Skills Training', 'Education', 'Free education programs', '1-800-555-0105', 'adultlearning.org', 'Nationwide'],
-    ['Food Bank Network', 'Food', 'Emergency food assistance', '1-800-555-0106', 'foodbank.org', 'Nationwide'],
+    ['988 Suicide & Crisis Lifeline', 'Mental Health', 'Free, confidential support 24/7 for anyone in emotional distress or crisis. Call or text 988.', '988', '988lifeline.org', 'Nationwide'],
+    ['SAMHSA National Helpline', 'Mental Health', 'Free, confidential treatment referral and information for mental health and substance use, 24/7.', '1-800-662-4357', 'samhsa.gov/find-help/helplines/national-helpline', 'Nationwide'],
+    ['211 (United Way)', 'Housing', 'Connects you to local help with housing, utilities, food and other needs. Dial 211.', '211', '211.org', 'Nationwide'],
+    ['CareerOneStop / American Job Centers', 'Employment', 'Free job search help, training and reentry employment services from the U.S. Department of Labor.', '1-877-872-5627', 'careeronestop.org', 'Nationwide'],
+    ['LawHelp.org', 'Legal', 'Find free legal aid programs in your state, including help with records and housing problems.', '', 'lawhelp.org', 'Nationwide'],
+    ['USDA National Hunger Hotline', 'Food', 'Finds food banks, meal sites and other food help near you (weekdays).', '1-866-348-6479', 'fns.usda.gov/partnerships/national-hunger-clearinghouse', 'Nationwide'],
+    ['GED Testing Service', 'Education', 'Official GED prep and testing information, including where to test near you.', '', 'ged.com', 'Nationwide'],
   ];
   for (const r of seed) {
     await db.query('INSERT INTO resources (title, category, description, phone, website, city) VALUES ($1, $2, $3, $4, $5, $6)', r);
@@ -75,6 +78,35 @@ function auth(req, res, next) {
   } catch {
     res.status(401).json({ error: 'Invalid token' });
   }
+}
+
+// Same as auth, but signed-out requests continue with req.user unset.
+function optionalAuth(req, _res, next) {
+  const token = req.headers.authorization?.replace('Bearer ', '');
+  if (token) {
+    try { req.user = jwt.verify(token, JWT_SECRET); } catch { /* treat as signed out */ }
+  }
+  next();
+}
+
+// Admins review reports. ADMIN_EMAILS is a comma-separated list of member emails.
+function isAdminEmail(email) {
+  const admins = (process.env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  return !!email && admins.includes(String(email).toLowerCase());
+}
+function adminOnly(req, res, next) {
+  if (!isAdminEmail(req.user?.email)) return res.status(403).json({ error: 'Admins only' });
+  next();
+}
+
+// Ids of members this member blocked or who blocked this member (hidden both ways).
+async function hiddenUserIds(userId) {
+  if (!userId) return [];
+  const rows = await all(
+    'SELECT blocked_id AS id FROM blocks WHERE blocker_id = $1 UNION SELECT blocker_id AS id FROM blocks WHERE blocked_id = $1',
+    [userId]
+  );
+  return rows.map((r) => r.id);
 }
 
 // Input validation helpers
@@ -104,19 +136,21 @@ app.post('/api/auth/register', async (req, res) => {
 
     if (!name || !email || !password) return res.status(400).json({ error: 'Registration failed: name, email, and password are all required.' });
     if (!validEmail(email)) return res.status(400).json({ error: 'Invalid email format.' });
-    if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+    if (req.body.age_confirmed !== true) return res.status(400).json({ error: 'You must be 18 or older to join.' });
+    if (req.body.accepted_terms !== true) return res.status(400).json({ error: 'Please accept the Terms and Privacy Policy to join.' });
 
     const existing = await one('SELECT id FROM users WHERE email = $1', [email]);
     if (existing) return res.status(409).json({ error: 'Email already registered' });
     const hash = await bcrypt.hash(password, 12);
     let created;
     try {
-      created = await one('INSERT INTO users (name, email, password_hash, location, release_date) VALUES ($1, $2, $3, $4, $5) RETURNING id', [name, email, hash, location || null, release_date || null]);
+      created = await one('INSERT INTO users (name, email, password_hash, location, release_date, terms_accepted_at) VALUES ($1, $2, $3, $4, $5, now()) RETURNING id', [name, email, hash, location || null, release_date || null]);
     } catch (err) {
       if (err.code === '23505') return res.status(409).json({ error: 'Email already registered' });
       throw err;
     }
-    const user = { id: created.id, name, email, location };
+    const user = { id: created.id, name, email, location, is_admin: isAdminEmail(email) };
     const token = jwt.sign({ id: user.id, email }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user });
   } catch (e) {
@@ -136,7 +170,7 @@ app.post('/api/auth/login', async (req, res) => {
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
-    res.json({ token, user: { id: user.id, name: user.name, email: user.email, location: user.location } });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, location: user.location, created_at: user.created_at, is_admin: isAdminEmail(user.email) } });
   } catch (e) {
     console.error('Login error:', e.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -159,11 +193,12 @@ app.get('/api/resources', async (req, res) => {
 });
 
 // --- JOBS ---
-app.get('/api/jobs', async (req, res) => {
+app.get('/api/jobs', optionalAuth, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const offset = (page - 1) * limit;
-  const rows = await all('SELECT * FROM jobs ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset]);
+  const hidden = await hiddenUserIds(req.user?.id);
+  const rows = await all('SELECT * FROM jobs WHERE posted_by IS NULL OR NOT (posted_by = ANY($3::bigint[])) ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset, hidden]);
   res.json(rows);
 });
 
@@ -185,11 +220,12 @@ app.post('/api/jobs', auth, async (req, res) => {
 });
 
 // --- HOUSING ---
-app.get('/api/housing', async (req, res) => {
+app.get('/api/housing', optionalAuth, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const offset = (page - 1) * limit;
-  const rows = await all('SELECT * FROM housing ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset]);
+  const hidden = await hiddenUserIds(req.user?.id);
+  const rows = await all('SELECT * FROM housing WHERE posted_by IS NULL OR NOT (posted_by = ANY($3::bigint[])) ORDER BY created_at DESC LIMIT $1 OFFSET $2', [limit, offset, hidden]);
   res.json(rows);
 });
 
@@ -203,7 +239,7 @@ app.post('/api/housing', auth, async (req, res) => {
     const contact = sanitizeStr(req.body.contact);
     const felon_friendly = req.body.felon_friendly;
     if (!title) return res.status(400).json({ error: 'Title required' });
-    const created = await one('INSERT INTO housing (title, address, city, rent, description, contact, felon_friendly) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', [title, address, city, rent, description, contact, felon_friendly !== false]);
+    const created = await one('INSERT INTO housing (title, address, city, rent, description, contact, felon_friendly, posted_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [title, address, city, rent, description, contact, felon_friendly !== false, req.user.id]);
     res.json({ id: created.id, title, address, city, rent, description, contact });
   } catch (e) {
     console.error('Create housing error:', e.message);
@@ -212,14 +248,16 @@ app.post('/api/housing', auth, async (req, res) => {
 });
 
 // --- COMMUNITY ---
-app.get('/api/community', async (req, res) => {
+app.get('/api/community', optionalAuth, async (req, res) => {
+  const hidden = await hiddenUserIds(req.user?.id);
   const rows = await all(`
     SELECT cp.*, u.name as username, u.name as author_name, u.name as "displayName"
     FROM community_posts cp
     LEFT JOIN users u ON cp.user_id = u.id
+    WHERE cp.user_id IS NULL OR NOT (cp.user_id = ANY($1::bigint[]))
     ORDER BY cp.created_at DESC
     LIMIT 50
-  `);
+  `, [hidden]);
   res.json(rows);
 });
 
@@ -260,6 +298,99 @@ app.post('/api/rollcall', auth, async (req, res) => {
     res.json({ success: true, date: today, message: 'Check-in recorded!' });
   } catch (e) {
     console.error('Roll call error:', e.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// --- MEMBER SAFETY: block, report, delete account ---
+const REPORT_TABLES = { post: 'community_posts', job: 'jobs', housing: 'housing', user: 'users' };
+const REPORT_OWNER_COLUMN = { post: 'user_id', job: 'posted_by', housing: 'posted_by', user: 'id' };
+const REPORT_REASONS = ['spam', 'harassment', 'scam', 'hate', 'sexual', 'minor', 'violence', 'other'];
+
+app.get('/api/blocks', auth, async (req, res) => {
+  const rows = await all('SELECT u.id, u.name, b.created_at FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = $1 ORDER BY b.created_at DESC', [req.user.id]);
+  res.json(rows);
+});
+
+app.post('/api/blocks', auth, async (req, res) => {
+  const blockedId = parseInt(req.body.user_id, 10);
+  if (!blockedId) return res.status(400).json({ error: 'user_id required' });
+  if (blockedId === req.user.id) return res.status(400).json({ error: "You can't block yourself" });
+  const target = await one('SELECT id FROM users WHERE id = $1', [blockedId]);
+  if (!target) return res.status(404).json({ error: 'Member not found' });
+  await db.query('INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT (blocker_id, blocked_id) DO NOTHING', [req.user.id, blockedId]);
+  res.json({ success: true });
+});
+
+app.delete('/api/blocks/:userId', auth, async (req, res) => {
+  await db.query('DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2', [req.user.id, parseInt(req.params.userId, 10) || 0]);
+  res.json({ success: true });
+});
+
+app.post('/api/reports', auth, async (req, res) => {
+  const targetType = sanitizeStr(req.body.target_type, 20);
+  const targetId = parseInt(req.body.target_id, 10);
+  const reason = sanitizeStr(req.body.reason, 20);
+  const details = sanitizeStr(req.body.details, MAX_CONTENT);
+  if (!REPORT_TABLES[targetType] || !targetId) return res.status(400).json({ error: 'target_type and target_id required' });
+  if (!REPORT_REASONS.includes(reason)) return res.status(400).json({ error: 'Pick a reason for the report' });
+  const target = await one(`SELECT id FROM ${REPORT_TABLES[targetType]} WHERE id = $1`, [targetId]);
+  if (!target) return res.status(404).json({ error: 'That item no longer exists' });
+  const created = await one('INSERT INTO reports (reporter_id, target_type, target_id, reason, details) VALUES ($1, $2, $3, $4, $5) RETURNING id', [req.user.id, targetType, targetId, reason, details || null]);
+  console.log(`[reports] new report ${created.id}: ${targetType} ${targetId} (${reason})`);
+  res.json({ success: true, id: created.id });
+});
+
+app.get('/api/admin/reports', auth, adminOnly, async (req, res) => {
+  const status = ['open', 'removed', 'dismissed'].includes(req.query.status) ? req.query.status : 'open';
+  // Possible-minor reports first, then oldest first.
+  const rows = await all(
+    "SELECT r.*, u.name AS reporter_name FROM reports r LEFT JOIN users u ON u.id = r.reporter_id WHERE r.status = $1 ORDER BY (r.reason = 'minor') DESC, r.created_at ASC LIMIT 200",
+    [status]
+  );
+  for (const r of rows) {
+    const table = REPORT_TABLES[r.target_type];
+    const col = r.target_type === 'post' ? 'content' : r.target_type === 'user' ? 'name' : 'title';
+    const t = await one(`SELECT ${col} AS preview FROM ${table} WHERE id = $1`, [r.target_id]);
+    r.preview = t ? t.preview : null;
+  }
+  res.json(rows);
+});
+
+// action: remove (deletes the reported item; for a member, deletes their account) or dismiss.
+app.post('/api/admin/reports/:id', auth, adminOnly, async (req, res) => {
+  const report = await one('SELECT * FROM reports WHERE id = $1', [parseInt(req.params.id, 10) || 0]);
+  if (!report) return res.status(404).json({ error: 'Report not found' });
+  const action = req.body.action;
+  if (action !== 'remove' && action !== 'dismiss') return res.status(400).json({ error: 'action must be remove or dismiss' });
+  if (action === 'remove') {
+    if (report.target_type === 'user') await deleteMemberData(report.target_id);
+    else await db.query(`DELETE FROM ${REPORT_TABLES[report.target_type]} WHERE id = $1`, [report.target_id]);
+  }
+  await db.query(
+    'UPDATE reports SET status = $1, resolved_at = now() WHERE target_type = $2 AND target_id = $3 AND status = $4',
+    [action === 'remove' ? 'removed' : 'dismissed', report.target_type, report.target_id, 'open']
+  );
+  res.json({ success: true });
+});
+
+// Everything a member created goes with their account.
+async function deleteMemberData(userId) {
+  await db.query('DELETE FROM jobs WHERE posted_by = $1', [userId]);
+  await db.query('DELETE FROM housing WHERE posted_by = $1', [userId]);
+  await db.query('DELETE FROM users WHERE id = $1', [userId]); // posts, check-ins, blocks cascade
+}
+
+app.delete('/api/account', auth, async (req, res) => {
+  try {
+    const user = await one('SELECT id, password_hash FROM users WHERE id = $1', [req.user.id]);
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+    const ok = typeof req.body?.password === 'string' && await bcrypt.compare(req.body.password, user.password_hash);
+    if (!ok) return res.status(403).json({ error: 'Password is incorrect' });
+    await deleteMemberData(user.id);
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Delete account error:', e.message);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
