@@ -9,7 +9,8 @@
     "dev": "node server.js",
     "test": "node --test",
     "migrate": "node scripts/migrate.mjs",
-    "import:sqlite": "node scripts/import-sqlite.mjs"
+    "import:sqlite": "node scripts/import-sqlite.mjs",
+    "android:sync": "cap sync android"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
@@ -23,5 +24,10 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1"
   }
 }

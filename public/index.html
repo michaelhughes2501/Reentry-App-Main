@@ -157,6 +157,19 @@
   .empty-state .icon { font-size: 3rem; margin-bottom: 1rem; }
   .empty-state p { font-size: 0.9rem; }
 
+  /* SAFETY */
+  .form-check { display: flex; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.75rem; font-size: 0.85rem; color: var(--muted); }
+  .form-check input { margin-top: 0.2rem; width: auto; }
+  .form-check label { margin: 0; }
+  .item-actions { display: flex; gap: 0.75rem; margin-top: 0.6rem; }
+  .link-btn { background: none; border: none; padding: 0; color: var(--muted); font-size: 0.78rem; cursor: pointer; text-decoration: underline; }
+  .link-btn:hover { color: var(--text); }
+  .btn-danger { background: #c0392b; color: #fff; border: none; }
+  .blocked-row, .report-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+  #site-footer { text-align: center; padding: 2rem 1rem 3rem; color: var(--muted); font-size: 0.8rem; border-top: 1px solid var(--border); margin-top: 2rem; }
+  #site-footer a { color: var(--muted); }
+  .footer-note { margin-top: 0.5rem; }
+
   /* LOADING */
   .loading { text-align: center; padding: 2rem; color: var(--muted); font-size: 0.9rem; }
   .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; margin-right: 0.5rem; vertical-align: middle; }
@@ -166,7 +179,6 @@
     .stats { grid-template-columns: 1fr; }
     .features { grid-template-columns: 1fr; }
     .hero h1 { font-size: 2rem; }
-    #nav-tabs { display: none; }
     #nav { padding: 0.6rem 1rem; }
     #nav-tabs {
       flex-wrap: nowrap;
@@ -217,11 +229,6 @@
       <button type="button" class="btn btn-primary btn-lg" data-action data-open="auth-modal" data-auth-mode="register">Get Started Free</button>
       <button type="button" class="btn btn-secondary btn-lg" data-action data-tab="resources">Browse Resources</button>
     </div>
-  </div>
-  <div class="stats">
-    <div class="stat"><div class="stat-num">2,400+</div><div class="stat-label">Members Strong</div></div>
-    <div class="stat"><div class="stat-num">850+</div><div class="stat-label">Jobs Listed</div></div>
-    <div class="stat"><div class="stat-num">320+</div><div class="stat-label">Housing Options</div></div>
   </div>
   <div class="features">
     <div class="feature"><div class="feature-icon">&#128203;</div><h3>Reentry Resources</h3><p>Legal aid, food banks, counseling, education — find what you need near you.</p></div>
@@ -309,6 +316,19 @@
       <h3 style="font-weight:600;margin-bottom:1rem;">Your Recent Posts</h3>
       <div id="my-posts"><div class="empty-state"><div class="icon">&#128221;</div><p>No posts yet. Join the community!</p></div></div>
     </div>
+    <div class="card" id="admin-reports-card" style="display:none">
+      <h3 style="font-weight:600;margin-bottom:1rem;">Open reports</h3>
+      <div id="admin-reports"></div>
+    </div>
+    <div class="card">
+      <h3 style="font-weight:600;margin-bottom:0.5rem;">Account &amp; safety</h3>
+      <p style="color:var(--muted);font-size:0.85rem;margin-bottom:0.75rem;">Members you block can't see your posts and listings, and you won't see theirs.</p>
+      <div id="blocked-list"></div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:1rem;">
+        <a class="btn btn-secondary btn-sm" href="/privacy">Privacy Policy</a>
+        <button type="button" class="btn btn-danger btn-sm" data-action data-open="delete-modal">Delete my account</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -327,7 +347,9 @@
       <h3>Create Your Account</h3>
       <div class="form-group"><label for="reg-name">Full Name</label><input type="text" id="reg-name" placeholder="Your name" autocomplete="name" /></div>
       <div class="form-group"><label for="reg-email">Email</label><input type="email" id="reg-email" placeholder="you@example.com" autocomplete="email" /></div>
-      <div class="form-group"><label for="reg-password">Password</label><input type="password" id="reg-password" placeholder="At least 6 characters" autocomplete="new-password" /></div>
+      <div class="form-group"><label for="reg-password">Password</label><input type="password" id="reg-password" placeholder="At least 8 characters" autocomplete="new-password" /></div>
+      <div class="form-check"><input type="checkbox" id="reg-age" /><label for="reg-age">I am 18 or older</label></div>
+      <div class="form-check"><input type="checkbox" id="reg-terms" /><label for="reg-terms">I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></label></div>
       <button type="button" class="btn btn-primary" style="width:100%" data-action data-call="doRegister">Create Account</button>
       <div class="auth-switch">Already have an account? <a data-action data-auth-mode="login">Sign in</a></div>
     </div>
@@ -385,6 +407,53 @@
     </div>
   </div>
 </div>
+
+<!-- REPORT MODAL -->
+<div class="modal-overlay" id="report-modal">
+  <div class="modal">
+    <button type="button" class="modal-close" data-action data-close="report-modal">&times;</button>
+    <h3>Report this</h3>
+    <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem;">Reports are private. We review them and remove anything that breaks the community rules.</p>
+    <div class="form-group"><label for="report-reason">Reason *</label>
+      <select id="report-reason">
+        <option value="">Choose a reason</option>
+        <option value="minor">Involves a minor</option>
+        <option value="sexual">Sexual content</option>
+        <option value="harassment">Harassment or threats</option>
+        <option value="hate">Hate speech</option>
+        <option value="violence">Violence</option>
+        <option value="scam">Scam or fake listing</option>
+        <option value="spam">Spam</option>
+        <option value="other">Something else</option>
+      </select>
+    </div>
+    <div class="form-group"><label for="report-details">Details (optional)</label><textarea id="report-details" placeholder="What happened?"></textarea></div>
+    <div style="display:flex;gap:0.5rem;">
+      <button type="button" class="btn btn-secondary" style="flex:1" data-action data-close="report-modal">Cancel</button>
+      <button type="button" class="btn btn-primary" style="flex:1" data-action data-call="submitReport">Send report</button>
+    </div>
+  </div>
+</div>
+
+<!-- DELETE ACCOUNT MODAL -->
+<div class="modal-overlay" id="delete-modal">
+  <div class="modal">
+    <button type="button" class="modal-close" data-action data-close="delete-modal">&times;</button>
+    <h3>Delete your account</h3>
+    <p style="color:var(--muted);font-size:0.9rem;margin-bottom:1rem;">This permanently deletes your account, posts, job and housing listings, check-ins and blocks. It can't be undone.</p>
+    <div class="form-group"><label for="delete-password">Enter your password to confirm</label><input type="password" id="delete-password" autocomplete="current-password" /></div>
+    <div style="display:flex;gap:0.5rem;">
+      <button type="button" class="btn btn-secondary" style="flex:1" data-action data-close="delete-modal">Cancel</button>
+      <button type="button" class="btn btn-danger" style="flex:1" data-action data-call="deleteAccount">Delete forever</button>
+    </div>
+  </div>
+</div>
+
+<!-- FOOTER -->
+<footer id="site-footer">
+  <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot; <a href="/child-safety">Child safety</a> &middot; <a href="/delete-account">Delete account</a> &middot; Support: <a href="mailto:michaelhughes2501@gmail.com">michaelhughes2501@gmail.com</a>
+  <div class="footer-note">In crisis? Call or text 988, any time.</div>
+</footer>
 
 <!-- TOAST -->
 <div id="toast"></div>

@@ -4,13 +4,20 @@
 // connection string). Without DATABASE_URL, outside production, the app runs
 // on PGlite: a real Postgres compiled to WebAssembly that lives in memory, so
 // tests and quick local runs need no database server. Both share one schema
-// (migrations/001_init.sql) and one query(text, params) API.
+// (every migrations/NNN_*.sql file) and one query(text, params) API.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, 'migrations', '001_init.sql'), 'utf8');
+// Every migrations/NNN_*.sql file, in order. Each one is safe to re-run (IF NOT EXISTS).
+const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
+export const SCHEMA_SQL = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter((f) => /^\d{3}_.*\.sql$/.test(f))
+  .sort()
+  .map((f) => fs.readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8'))
+  .join('\n');
 
 // Return ids as numbers (they fit easily) and dates as 'YYYY-MM-DD' strings,
 // which is what the SQLite build sent to the browser.
