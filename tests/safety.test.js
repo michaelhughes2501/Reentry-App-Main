@@ -97,6 +97,9 @@ test('reports need a reason and a real target; admins see minor reports first an
   assert.equal((await call('POST', '/api/reports', { token: reporter.token, body: { target_type: 'post', target_id: p1.data.id } })).status, 400);
   assert.equal((await call('POST', '/api/reports', { token: reporter.token, body: { target_type: 'post', target_id: 999999, reason: 'spam' } })).status, 404);
   assert.equal((await call('POST', '/api/reports', { token: reporter.token, body: { target_type: 'table', target_id: 1, reason: 'spam' } })).status, 400);
+  for (const sneaky of ['constructor', '__proto__', 'toString']) {
+    assert.equal((await call('POST', '/api/reports', { token: reporter.token, body: { target_type: sneaky, target_id: 1, reason: 'spam' } })).status, 400, sneaky);
+  }
   assert.equal((await call('POST', '/api/reports', { body: { target_type: 'post', target_id: p1.data.id, reason: 'spam' } })).status, 401);
 
   assert.equal((await call('POST', '/api/reports', { token: reporter.token, body: { target_type: 'post', target_id: p1.data.id, reason: 'spam' } })).status, 200);

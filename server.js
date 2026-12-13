@@ -303,8 +303,9 @@ app.post('/api/rollcall', auth, async (req, res) => {
 });
 
 // --- MEMBER SAFETY: block, report, delete account ---
-const REPORT_TABLES = { post: 'community_posts', job: 'jobs', housing: 'housing', user: 'users' };
-const REPORT_OWNER_COLUMN = { post: 'user_id', job: 'posted_by', housing: 'posted_by', user: 'id' };
+// Fixed table names per report type. A Map, so only these exact keys match
+// (a plain object would also match inherited keys such as "constructor").
+const REPORT_TABLES = new Map([['post', 'community_posts'], ['job', 'jobs'], ['housing', 'housing'], ['user', 'users']]);
 const REPORT_REASONS = ['spam', 'harassment', 'scam', 'hate', 'sexual', 'minor', 'violence', 'other'];
 
 app.get('/api/blocks', auth, async (req, res) => {
@@ -332,9 +333,9 @@ app.post('/api/reports', auth, async (req, res) => {
   const targetId = parseInt(req.body.target_id, 10);
   const reason = sanitizeStr(req.body.reason, 20);
   const details = sanitizeStr(req.body.details, MAX_CONTENT);
-  if (!REPORT_TABLES[targetType] || !targetId) return res.status(400).json({ error: 'target_type and target_id required' });
+  if (!REPORT_TABLES.has(targetType) || !targetId) return res.status(400).json({ error: 'target_type and target_id required' });
   if (!REPORT_REASONS.includes(reason)) return res.status(400).json({ error: 'Pick a reason for the report' });
-  const target = await one(`SELECT id FROM ${REPORT_TABLES[targetType]} WHERE id = $1`, [targetId]);
+  const target = await one(`SELECT id FROM ${REPORT_TABLES.get(targetType)} WHERE id = $1`, [targetId]);
   if (!target) return res.status(404).json({ error: 'That item no longer exists' });
   const created = await one('INSERT INTO reports (reporter_id, target_type, target_id, reason, details) VALUES ($1, $2, $3, $4, $5) RETURNING id', [req.user.id, targetType, targetId, reason, details || null]);
   console.log(`[reports] new report ${created.id}: ${targetType} ${targetId} (${reason})`);
@@ -349,7 +350,7 @@ app.get('/api/admin/reports', auth, adminOnly, async (req, res) => {
     [status]
   );
   for (const r of rows) {
-    const table = REPORT_TABLES[r.target_type];
+    const table = REPORT_TABLES.get(r.target_type);
     const col = r.target_type === 'post' ? 'content' : r.target_type === 'user' ? 'name' : 'title';
     const t = await one(`SELECT ${col} AS preview FROM ${table} WHERE id = $1`, [r.target_id]);
     r.preview = t ? t.preview : null;
@@ -365,7 +366,7 @@ app.post('/api/admin/reports/:id', auth, adminOnly, async (req, res) => {
   if (action !== 'remove' && action !== 'dismiss') return res.status(400).json({ error: 'action must be remove or dismiss' });
   if (action === 'remove') {
     if (report.target_type === 'user') await deleteMemberData(report.target_id);
-    else await db.query(`DELETE FROM ${REPORT_TABLES[report.target_type]} WHERE id = $1`, [report.target_id]);
+    else await db.query(`DELETE FROM ${REPORT_TABLES.get(report.target_type)} WHERE id = $1`, [report.target_id]);
   }
   await db.query(
     'UPDATE reports SET status = $1, resolved_at = now() WHERE target_type = $2 AND target_id = $3 AND status = $4',
