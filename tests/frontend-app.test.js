@@ -291,7 +291,7 @@ test('doLogin() surfaces the server error message on failed login', async () => 
 
 // ---- doRegister() — regression coverage for the auth contract fix ---------
 
-test('doRegister() posts {name, email, password} to /api/auth/register and stores the session', async () => {
+test('doRegister() posts {name, email, password, age_confirmed, accepted_terms} to /api/auth/register and stores the session', async () => {
   const { ctx, fetchCalls, localStorage, el } = loadApp({
     fetchImpl: (url) => {
       if (url === '/api/auth/register') {
@@ -308,6 +308,8 @@ test('doRegister() posts {name, email, password} to /api/auth/register and store
   el('reg-name').value = 'Grace Hopper';
   el('reg-email').value = 'grace@example.com';
   el('reg-password').value = 'longenoughpassword';
+  el('reg-age').checked = true;
+  el('reg-terms').checked = true;
 
   await ctx.doRegister();
 
@@ -317,21 +319,55 @@ test('doRegister() posts {name, email, password} to /api/auth/register and store
     name: 'Grace Hopper',
     email: 'grace@example.com',
     password: 'longenoughpassword',
+    age_confirmed: true,
+    accepted_terms: true,
   });
 
   assert.equal(localStorage.getItem('ra_token'), 'tok-456');
 });
 
-test('doRegister() rejects passwords shorter than 6 characters before calling the API', async () => {
+test('doRegister() rejects passwords shorter than 8 characters before calling the API', async () => {
   const { ctx, fetchCalls, el } = loadApp();
   el('reg-name').value = 'Test User';
   el('reg-email').value = 't@example.com';
-  el('reg-password').value = '123';
+  el('reg-password').value = '1234567';
 
   await ctx.doRegister();
 
   assert.equal(fetchCalls.filter((c) => c.url === '/api/auth/register').length, 0);
-  assert.equal(el('toast').textContent, 'Password must be 6+ characters');
+  assert.equal(el('toast').textContent, 'Password must be 8+ characters');
+});
+
+test('doRegister() requires the 18+ and Terms boxes before calling the API', async () => {
+  const { ctx, fetchCalls, el } = loadApp();
+  el('reg-name').value = 'Test User';
+  el('reg-email').value = 't@example.com';
+  el('reg-password').value = 'longenoughpassword';
+
+  await ctx.doRegister();
+  assert.equal(el('toast').textContent, 'You must be 18 or older to join');
+
+  el('reg-age').checked = true;
+  await ctx.doRegister();
+  assert.equal(el('toast').textContent, 'Please accept the Terms and Privacy Policy');
+  assert.equal(fetchCalls.filter((c) => c.url === '/api/auth/register').length, 0);
+});
+
+test('itemActions() offers Report and Block on other members\' items, nothing on your own', () => {
+  const { ctx } = loadApp();
+  const others = ctx.itemActions('post', 5, 9);
+  assert.match(others, /data-report-type="post"/);
+  assert.match(others, /data-block-user="9"/);
+  vm.runInContext("currentUser = { id: 9, name: 'Me' }", ctx);
+  assert.equal(ctx.itemActions('post', 5, 9), '');
+});
+
+test('lists show an error instead of made-up listings when the API is unreachable', async () => {
+  const { ctx, el } = loadApp({ fetchImpl: () => Promise.reject(new Error('offline')) });
+  await ctx.loadJobs();
+  assert.match(el('jobs-list').innerHTML, /Couldn't load jobs/);
+  await ctx.loadHousing();
+  assert.match(el('housing-list').innerHTML, /Couldn't load housing/);
 });
 
 test('doRegister() requires name, email, and password', async () => {

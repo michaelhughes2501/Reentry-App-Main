@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ReentryApp</string>
+    <string name="title_activity_main">ReentryApp</string>
+    <string name="package_name">com.feloniousapps.reentryapp</string>
+    <string name="custom_url_scheme">com.feloniousapps.reentryapp</string>
+</resources>
