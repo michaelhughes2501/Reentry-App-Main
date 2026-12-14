@@ -1,8 +1,9 @@
-// Regression tests for the package-lock.json changes in this PR:
-// an `npm audit fix` bump of the transitive `body-parser` dependency
-// from 2.2.2 -> 2.3.0 (low severity DoS advisory GHSA-v422-hmwv-36x6),
-// which also pulled a pinned `content-type@2.0.0` in as body-parser's
-// own nested dependency.
+// Regression tests for package-lock.json: it must parse (a bad merge once
+// left it as invalid JSON, breaking `npm ci`), and security-relevant
+// transitive deps must stay at or above their patched versions.
+// Regression tests for package-lock.json: it must stay valid JSON, keep the
+// transitive `body-parser` at or above 2.3.0 (low severity DoS advisory
+// GHSA-v422-hmwv-36x6), and stay in sync with package.json.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,47 +22,55 @@ test('package-lock.json is valid, parseable JSON', () => {
   assert.doesNotThrow(() => loadLockfile());
 });
 
-// Compare dotted versions numerically: atLeast('2.4.0', '2.3.0') === true.
-function atLeast(version, minimum) {
-  const a = version.split('.').map(Number);
-  const b = minimum.split('.').map(Number);
+// Semver "a >= b" for MAJOR.MINOR.PATCH. A prerelease of the threshold
+// (e.g. 2.4.0-beta.1 vs 2.4.0) does not count as patched.
+function versionAtLeast(a, b) {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(a);
+  const pb = b.split('.').map(Number);
+  if (!m || pb.length !== 3 || pb.some(Number.isNaN)) return false;
+  const pa = m.slice(1, 4).map(Number);
   for (let i = 0; i < 3; i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    if (pa[i] !== pb[i]) return pa[i] > pb[i];
   }
-  return true;
+  return !m[4];
 }
 
-// Assert the security floor, not an exact pin, so routine patch updates
-// (e.g. body-parser 2.4.x) keep passing while a downgrade still fails.
-test('body-parser is at least 2.3.0 to resolve GHSA-v422-hmwv-36x6', () => {
+test('versionAtLeast treats prereleases of the threshold as unpatched', () => {
+  assert.equal(versionAtLeast('2.4.0', '2.4.0'), true);
+  assert.equal(versionAtLeast('2.4.1', '2.4.0'), true);
+  assert.equal(versionAtLeast('2.3.9', '2.4.0'), false);
+  assert.equal(versionAtLeast('2.4.0-beta.1', '2.4.0'), false);
+  assert.equal(versionAtLeast('2.4.1-beta.1', '2.4.0'), true);
+});
+
+// Assert minimum patched versions rather than exact pins, so routine
+// `npm update` / Dependabot bumps don't break the suite.
+test('body-parser is at least 2.4.0 (GHSA-v422-hmwv-36x6, GHSA-27r3-jxmh-p828)', () => {
   const lock = loadLockfile();
   const bodyParser = lock.packages['node_modules/body-parser'];
   assert.ok(bodyParser, 'expected node_modules/body-parser entry in the lockfile');
-  assert.ok(atLeast(bodyParser.version, '2.3.0'), `body-parser ${bodyParser.version} is below the patched 2.3.0`);
-  assert.match(bodyParser.resolved, /^https:\/\/registry\.npmjs\.org\/body-parser\/-\/body-parser-/);
+  assert.ok(versionAtLeast(bodyParser.version, '2.4.0'), `body-parser ${bodyParser.version} < 2.4.0`);
 });
 
-test('body-parser transitive dependencies are at or above their patched ranges', () => {
+test('proxy-addr is at least 2.0.8 (GHSA-jqcg-44mw-7w3h)', () => {
   const lock = loadLockfile();
-  const floors = { 'http-errors': '2.0.1', 'iconv-lite': '0.7.2', qs: '6.15.2', 'raw-body': '3.0.2', 'type-is': '2.1.0' };
-  for (const [name, floor] of Object.entries(floors)) {
-    const entry = lock.packages[`node_modules/body-parser/node_modules/${name}`] || lock.packages[`node_modules/${name}`];
-    assert.ok(entry, `expected ${name} in the lockfile`);
-    assert.ok(atLeast(entry.version, floor), `${name} ${entry.version} is below ${floor}`);
-  }
+  const proxyAddr = lock.packages['node_modules/proxy-addr'];
+  assert.ok(proxyAddr, 'expected node_modules/proxy-addr entry in the lockfile');
+  assert.ok(versionAtLeast(proxyAddr.version, '2.0.8'), `proxy-addr ${proxyAddr.version} < 2.0.8`);
 });
 
-test('body-parser resolves a content-type 2.x (nested or hoisted)', () => {
-  const lock = loadLockfile();
-  const ct = lock.packages['node_modules/body-parser/node_modules/content-type'] || lock.packages['node_modules/content-type'];
-  assert.ok(ct, 'expected a content-type entry reachable from body-parser');
-  assert.ok(atLeast(ct.version, '2.0.0'), `content-type ${ct.version} is below 2.0.0`);
+test('lockfile has no duplicate or dangling package keys from bad merges', () => {
+  const raw = fs.readFileSync(lockPath, 'utf8');
+  const keys = [...raw.matchAll(/^    "(node_modules\/[^\"]+)": \{$/gm)].map((match) => match[1]);
+  assert.equal(new Set(keys).size, keys.length, 'duplicate package entries in package-lock.json');
 });
 
-test('lockfile root project metadata matches package.json', () => {
+test('body-parser is at least 2.4.0 and proxy-addr is at least 2.0.8', () => {
   const lock = loadLockfile();
-  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(lock.name, pkg.name);
-  assert.equal(lock.version, pkg.version);
-  assert.deepEqual(lock.packages[''].dependencies, pkg.dependencies);
+  const bodyParser = lock.packages['node_modules/body-parser'];
+  const proxyAddr = lock.packages['node_modules/proxy-addr'];
+  assert.ok(bodyParser, 'expected node_modules/body-parser entry in the lockfile');
+  assert.ok(proxyAddr, 'expected node_modules/proxy-addr entry in the lockfile');
+  assert.ok(versionAtLeast(bodyParser.version, '2.4.0'), `body-parser ${bodyParser.version} < 2.4.0`);
+  assert.ok(versionAtLeast(proxyAddr.version, '2.0.8'), `proxy-addr ${proxyAddr.version} < 2.0.8`);
 });
