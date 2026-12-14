@@ -314,6 +314,7 @@ const ADMIN_PAGE = `<!DOCTYPE html>
   let TOKEN = '';
   const H = () => ({ 'Content-Type': 'application/json', 'X-Gateway-Admin': TOKEN });
   const el = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
   async function connect() {
     TOKEN = el('token').value.trim();
@@ -333,18 +334,18 @@ const ADMIN_PAGE = `<!DOCTYPE html>
       ['Avg response', s.avgResponseMs + ' ms'],
     ].map(([k, v]) => '<div class="stat"><span class="muted">' + k + '</span><b>' + v + '</b></div>').join('');
     el('scopes').innerHTML = s.availableScopes.map((sc) =>
-      '<label style="display:inline-flex; gap:6px; align-items:center; text-transform:none; letter-spacing:0; margin:0 12px 6px 0; color:#e7e9ee"><input type="checkbox" class="scope" value="' + sc + '" checked> ' + sc + '</label>').join('');
+      '<label style="display:inline-flex; gap:6px; align-items:center; text-transform:none; letter-spacing:0; margin:0 12px 6px 0; color:#e7e9ee"><input type="checkbox" class="scope" value="' + esc(sc) + '" checked> ' + esc(sc) + '</label>').join('');
     loadKeys();
   }
 
   async function loadKeys() {
     const keys = await (await fetch('gateway/admin/keys', { headers: H() })).json();
     el('tab-keys').innerHTML = keys.length ? '<table><thead><tr><th>Name</th><th>Key</th><th>Scopes</th><th>Limit</th><th>Reqs</th><th>Status</th><th></th></tr></thead><tbody>' +
-      keys.map((k) => '<tr><td>' + k.name + '</td><td><code>' + k.key_prefix + '…</code></td><td>' +
-        k.scopes.map((s) => '<span class="pill">' + s + '</span>').join('') + '</td><td>' + k.rate_limit + '/min</td><td>' +
+      keys.map((k) => '<tr><td>' + esc(k.name) + '</td><td><code>' + esc(k.key_prefix) + '…</code></td><td>' +
+        k.scopes.map((s) => '<span class="pill">' + esc(s) + '</span>').join('') + '</td><td>' + k.rate_limit + '/min</td><td>' +
         k.request_count + '</td><td class="' + (k.is_active ? 'ok' : 'bad') + '">' + (k.is_active ? 'Active' : 'Revoked') + '</td><td>' +
-        '<button class="ghost sm" onclick="toggleKey(\\'' + k.id + '\\')">' + (k.is_active ? 'Disable' : 'Enable') + '</button> ' +
-        '<button class="ghost sm" onclick="delKey(\\'' + k.id + '\\')">Revoke</button></td></tr>').join('') +
+        '<button class="ghost sm" onclick="toggleKey(\\'' + esc(k.id) + '\\')">' + (k.is_active ? 'Disable' : 'Enable') + '</button> ' +
+        '<button class="ghost sm" onclick="delKey(\\'' + esc(k.id) + '\\')">Revoke</button></td></tr>').join('') +
       '</tbody></table>' : '<p class="muted">No keys yet. Create one under “New key”.</p>';
   }
 
@@ -355,7 +356,7 @@ const ADMIN_PAGE = `<!DOCTYPE html>
     const r = await fetch('gateway/admin/keys', { method: 'POST', headers: H(), body: JSON.stringify({ name, scopes, rate_limit }) });
     const d = await r.json();
     if (!r.ok) { el('newMsg').textContent = d.error || 'Failed.'; return; }
-    el('reveal').innerHTML = '<div class="reveal"><b>Copy this key now — it is shown only once:</b><br>' + d.key + '</div>';
+    el('reveal').innerHTML = '<div class="reveal"><b>Copy this key now — it is shown only once:</b><br>' + esc(d.key) + '</div>';
     el('kname').value = ''; el('newMsg').textContent = '';
     refresh();
   }
@@ -366,8 +367,8 @@ const ADMIN_PAGE = `<!DOCTYPE html>
   async function loadLogs() {
     const logs = await (await fetch('gateway/admin/logs', { headers: H() })).json();
     el('tab-logs').innerHTML = logs.length ? '<table><thead><tr><th>Time</th><th>Key</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th></tr></thead><tbody>' +
-      logs.map((l) => '<tr><td class="muted">' + new Date(l.timestamp).toLocaleString() + '</td><td>' + (l.key_name || '—') + '</td><td>' +
-        l.method + '</td><td><code>' + l.path + '</code></td><td>' + l.status + '</td><td>' + l.response_ms + '</td></tr>').join('') +
+      logs.map((l) => '<tr><td class="muted">' + new Date(l.timestamp).toLocaleString() + '</td><td>' + esc(l.key_name || '—') + '</td><td>' +
+        esc(l.method) + '</td><td><code>' + esc(l.path) + '</code></td><td>' + esc(l.status) + '</td><td>' + l.response_ms + '</td></tr>').join('') +
       '</tbody></table>' : '<p class="muted">No requests logged yet.</p>';
   }
 
