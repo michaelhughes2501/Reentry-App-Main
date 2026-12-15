@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@capacitor/android": "^8.7.1",
-    "@capacitor/cli": "^8.7.1",
+    "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^8.7.1"
   }
 }
