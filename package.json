@@ -18,7 +18,7 @@
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.0",
-    "helmet": "^8.3.0",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.16.3"
   },
@@ -29,5 +29,8 @@
     "@capacitor/android": "^8.7.1",
     "@capacitor/cli": "^9.2.0",
     "@capacitor/core": "^8.7.1"
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^9.2.0"
   }
 }
